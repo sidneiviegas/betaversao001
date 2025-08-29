@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="index.css">
+<title>Painel Profissional</title>
+<style>
+    body { font-family: 'Arial', sans-serif; margin: 0; background: #aae6e3; }
+    header { background: #e2ce1980; color: #fff; padding: 15px; text-align: center; }
+    .container { padding: 20px; max-width: 1200px; margin: auto; }
+
+    /* GRID para pedidos */
+    #listaPedidos {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 15px;
+    }
+
+    .pedido {
+        background: #fff;
+        padding: 15px;
+        border-radius: 10px;
+        box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    }
+    .pedido.novo { border-left: 5px solid #007bff; }
+    .pedido.entregue { border-left: 5px solid #28a745; opacity: 0.7; }
+
+    .btn { padding: 5px 10px; margin-right: 5px; border: none; border-radius: 4px; cursor: pointer; }
+    .btnImprimir { background: #ffc107; color: #000; }
+    .btnEntregue { background: #28a745; color: #fff; }
+
+    .filtro { margin-bottom: 15px; }
+    .filtro select { padding: 8px; border-radius: 5px; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<header><h1>Painel Profissional</h1></header>
+<div class="container">
+    <div class="filtro">
+        <label>Filtrar por status: </label>
+        <select id="filtroStatus">
+            <option value="todos">Todos</option>
+            <option value="novo">Novo</option>
+            <option value="entregue">Entregue</option>
+        </select>
+    </div>
+
+    <p id="horaAbertura"></p>
+    <div id="listaPedidos"></div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-app.js";
+    import { getFirestore, collection, query, orderBy, onSnapshot, doc, updateDoc } from "https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore.js";
+
+    // Config Firebase – use as mesmas chaves do app
+    const firebaseConfig = {
+      apiKey: "AIzaSyCMDBPlMBqJgEuDIF2ARhUwaWE6HXrcmi4",
+      authDomain: "lancheria-sid.firebaseapp.com",
+      projectId: "lancheria-sid",
+      storageBucket: "lancheria-sid.appspot.com",
+      messagingSenderId: "510552718304",
+      appId: "1:510552718304:web:aed0dd21f3bc8f95a8c985",
+      measurementId: "G-NZ5XDQLHD1"
+    };
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    // Hora de abertura do painel
+    const painelAbertoEm = new Date();
+    document.getElementById("horaAbertura").innerText = `Painel aberto em: ${painelAbertoEm.toLocaleString()}`;
+
+    const pedidosRef = collection(db, "pedidos");
+    const q = query(pedidosRef, orderBy("data"));
+
+    let pedidosCards = [];
+
+    // URL do áudio online
+    const audioUrl = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
+    const notificacaoAudio = new Audio(audioUrl);
+    notificacaoAudio.volume = 0.5; // Ajusta o volume para não ser muito alto
+
+    // Função para criar card do pedido
+    function criarPedidoCard(pedido, id) {
+        const div = document.createElement("div");
+        div.className = `pedido ${pedido.status}`;
+        div.dataset.id = id;
+        div.innerHTML = `
+            <p><b>Cliente:</b> ${pedido.cliente}</p>
+            <p><b>Endereço:</b> ${pedido.endereco || ""}, Nº ${pedido.numero || ""}</p>
+            <p><b>Bairro:</b> ${pedido.bairro || ""}</p>
+            <p><b>Ponto de Referência:</b> ${pedido.referencia || "-"}</p>
+            <p><b>Itens:</b></p>
+            <ul>${pedido.itens.map(i=>`<li>${i.qtd}x ${i.nome} - R$ ${(i.qtd*i.preco).toFixed(2)}</li>`).join("")}</ul>
+            <p><b>Total:</b> R$ ${pedido.total.toFixed(2)}</p>
+            <button class="btn btnImprimir">Imprimir</button>
+        `;
+        document.getElementById("listaPedidos").appendChild(div);
+
+        // Botão imprimir – aqui você pode integrar com QZ Tray
+        div.querySelector(".btnImprimir").addEventListener("click", ()=> {
+            alert("Imprimir via QZ Tray (implementar)");
+        });
+
+        pedidosCards.push({id, div, status: pedido.status});
+    }
+
+    // Listener em tempo real – recebe pedidos enviados de qualquer dispositivo
+    onSnapshot(q, snapshot => {
+        snapshot.docChanges().forEach(change => {
+            if(change.type === "added") {
+                const pedido = change.doc.data();
+                const id = change.doc.id;
+
+                // Só mostrar pedidos enviados **após abrir o painel**
+                if(new Date(pedido.data?.toDate ? pedido.data.toDate() : pedido.data) > painelAbertoEm) {
+                    criarPedidoCard(pedido, id);
+                    notificacaoAudio.play().catch(e => console.error("Erro ao tocar áudio:", e));
+                }
+            }
+            if(change.type === "modified") {
+                // Atualiza status do card
+                const card = pedidosCards.find(c => c.id === change.doc.id);
+                if(card) {
+                    const novoStatus = change.doc.data().status;
+                    card.div.classList.remove("novo", "entregue");
+                    card.div.classList.add(novoStatus);
+                }
+            }
+        });
+    });
+
+    // Filtro de status
+    document.getElementById("filtroStatus").addEventListener("change", (e)=>{
+        const status = e.target.value;
+        pedidosCards.forEach(c => {
+            if(status === "todos") c.div.style.display = "block";
+            else c.div.style.display = (c.div.classList.contains(status)) ? "block" : "none";
+        });
+    });
+</script>
+</body>
+</html>
